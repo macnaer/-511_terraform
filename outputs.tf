@@ -17,3 +17,23 @@ output "security_group_id" {
   description = "ID of the security group"
   value       = module.demo_server.security_group_id
 }
+
+output "alb_dns_name" {
+  description = "Public DNS name of the application load balancer"
+  value       = module.alb_web.alb_dns_name
+}
+
+output "alb_url" {
+  description = "HTTP URL of the application load balancer"
+  value       = module.alb_web.alb_url
+}
+
+output "alb_instance_ids" {
+  description = "IDs of the two EC2 instances registered with the ALB"
+  value       = module.alb_web.instance_ids
+}
+
+output "alb_instance_private_ips" {
+  description = "Private IP addresses of the two ALB web instances"
+  value       = module.alb_web.instance_private_ips
+}

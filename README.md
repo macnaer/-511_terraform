@@ -1,106 +1,102 @@
 # HMP621 — Terraform AWS Demo
 
-Terraform configuration that provisions a single Ubuntu EC2 instance with a
-security group in AWS (`eu-north-1`), using the default VPC.
+Terraform configuration for an Ubuntu EC2 demo server and a separate
+internet-facing Application Load Balancer (ALB) with two Ubuntu `t3.micro`
+web instances in `eu-north-1`.
 
 ## Structure
 
-```
+```text
 .
-├── main.tf                 # terraform block, provider, module call
-├── variables.tf            # input variables (secrets are sensitive)
-├── outputs.tf              # instance_id, public_ip, private_ip, sg_id
-├── terraform.tfvars          # non-secret values (gitignored, auto-loaded)
-├── secrets.auto.tfvars       # AWS credentials (gitignored, auto-loaded, NEVER commit)
-├── secrets.tfvars.example    # template for secrets
-├── modules/
-│   └── demo-server/        # single module: EC2 + security group + rules
-│       ├── main.tf
-│       ├── variables.tf
-│       └── outputs.tf
-├── AGENTS.md               # system prompt for the AI agent
-└── README.md
+├── main.tf                  # Provider, default VPC lookup, module calls
+├── variables.tf             # Root inputs
+├── outputs.tf               # Demo server and ALB outputs
+├── terraform.tfvars         # Non-secret values (gitignored)
+├── secrets.auto.tfvars      # AWS credentials (gitignored; never commit)
+└── modules/
+    ├── demo-server/         # Existing EC2 demo server
+    └── alb-web/             # ALB, listener, target group, two EC2 instances
 ```
 
-## Module `modules/demo-server`
+## ALB web module
 
-| Resource | Description |
-|---|---|
-| `aws_instance.this` | Ubuntu EC2, gp3 root volume (20 GB), IMDSv2 required |
-| `aws_security_group.this` | `SG_Terraform` |
-| `aws_security_group_rule.ingress` | `for_each` rules: SSH 22, HTTP 80, ICMP — all `0.0.0.0/0` |
-| `aws_security_group_rule.egress` | all outbound `0.0.0.0/0` |
+The root configuration finds the default VPC and its default subnets, then
+passes them to `modules/alb-web`. The module creates:
+
+- An internet-facing ALB with an HTTP listener on port 80.
+- An HTTP target group with a `/` health check and both EC2 instances attached.
+- Two Ubuntu 26.04 `t3.micro` instances running Nginx.
+- A page showing the responding instance's ID, hostname, private/public IPs,
+  and Availability Zone. Instance metadata is queried using IMDSv2.
+- Separate security groups: public HTTP to the ALB; HTTP to instances only
+  from the ALB; SSH to instances from `alb_ssh_cidr_blocks`.
+
+The ALB subnets must be public subnets in at least two Availability Zones.
+The EC2 instances use the existing `aws_key_name` key pair from the root
+configuration. Their SSH security group defaults to `0.0.0.0/0` to match the
+existing demo module; restrict it to your IP for safer access.
+
+Example `terraform.tfvars` override:
+
+```hcl
+alb_ssh_cidr_blocks = ["203.0.113.10/32"]
+```
+
+Replace the example address with your public IP in CIDR notation.
 
 ## Prerequisites
 
 - Terraform >= 1.5.0
-- AWS account + access key (create a dedicated IAM user, prefer rotating keys)
+- An AWS account and credentials configured in the ignored
+  `secrets.auto.tfvars` file (see `secrets.tfvars.example`)
+- An existing EC2 key pair matching `aws_key_name` in `eu-north-1`
+- A default VPC with default subnets in at least two Availability Zones
 
-## Setup
+## Example: plan and launch only the ALB module
+
+Run these commands from the repository root in PowerShell:
 
 ```powershell
-# 1. Create secrets file from template (once)
-Copy-Item secrets.tfvars.example secrets.auto.tfvars
-# edit secrets.auto.tfvars and put real AWS credentials
-# (`.auto.tfvars` is loaded by Terraform automatically - no -var-file needed)
-
-# 2. Adjust non-secret settings if needed
-notepad terraform.tfvars
-
-# 3. Init & validate
+terraform fmt -recursive
 terraform init
 terraform validate
+terraform plan "-target=module.alb_web"
 ```
 
-## Usage
+Review the plan. After approving it, launch the module:
 
 ```powershell
-# Full infrastructure
-terraform plan
-terraform apply
-
-# Only the demo-server module (quotes required in PowerShell)
-terraform plan  "-target=module.demo_server"
-terraform apply "-target=module.demo_server"
+terraform apply "-target=module.alb_web"
 ```
+
+The targeted commands are for deploying only the ALB module. For normal
+changes to the whole configuration, use `terraform plan` and apply only after
+reviewing and approving the plan.
 
 ## Outputs
 
-After apply you get:
+After deployment, the root outputs include:
 
-- `instance_id`
-- `public_ip`
-- `private_ip`
-- `security_group_id`
+- `alb_url` — open this URL to see which instance responded.
+- `alb_dns_name` — public DNS name of the ALB.
+- `alb_instance_ids` — IDs of both web instances.
+- `alb_instance_private_ips` — private IPs of both web instances.
 
-```powershell
-terraform output public_ip
-```
-
-## Cleanup
+For example:
 
 ```powershell
-terraform destroy
+terraform output alb_url
 ```
 
-## Security notes
+Refreshing the page may show a different instance, depending on ALB routing.
 
-- **`secrets.auto.tfvars` and `terraform.tfvars` are gitignored.** Never commit
-  credentials. Copy `secrets.tfvars.example` to `secrets.auto.tfvars` instead.
-- **Rotate the previously exposed access key** — credentials were once
-  hardcoded in `vars.tf` and must be considered compromised.
-- SSH/HTTP ingress is open to the whole internet (`0.0.0.0/0`) by explicit
-  decision. Restrict `ingress_rules` (module input) if tighter access needed.
-- IMDSv2 is enforced (`http_tokens = "required"`).
+## Costs and security
 
-## Customization
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `aws_region` | `eu-north-1` | AWS region |
-| `aws_image_id` | `ami-0d6d8576c5ce37b8a` | AMI |
-| `aws_instance_type` | `t3.small` | Instance type |
-| `aws_key_name` | `Stockholm_3` | EC2 key pair |
-| `root_volume_size` | `20` | Root volume GB |
-| `sg_name` | `SG_Terraform` | Security group name |
-| `tags` | project tags | Common tags |
+- The ALB and two EC2 instances incur AWS charges while running.
+- The ALB accepts HTTP from the internet; this example does not configure HTTPS
+  or a TLS certificate.
+- SSH defaults to open internet access for compatibility with the existing
+  module. Restrict `alb_ssh_cidr_blocks` before deployment when possible.
+- EC2 HTTP is reachable through the ALB only.
+- IMDSv2 is required on the EC2 instances.
+- Never commit `secrets.auto.tfvars` or real credentials.

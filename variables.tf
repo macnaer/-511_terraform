@@ -1,11 +1,11 @@
 variable "aws_access_key" {
-  description = "AWS access key for authentication (store in secrets.tfvars, never commit)"
+  description = "AWS access key for authentication (store in secrets.auto.tfvars, never commit)"
   type        = string
   sensitive   = true
 }
 
 variable "aws_secret_key" {
-  description = "AWS secret key for authentication (store in secrets.tfvars, never commit)"
+  description = "AWS secret key for authentication (store in secrets.auto.tfvars, never commit)"
   type        = string
   sensitive   = true
 }
@@ -65,4 +65,10 @@ variable "tags" {
     Project   = "HMP621"
     ManagedBy = "Terraform"
   }
+}
+
+variable "alb_ssh_cidr_blocks" {
+  description = "IPv4 CIDR ranges allowed to SSH to the ALB web instances"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
 }

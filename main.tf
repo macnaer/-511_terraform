@@ -15,6 +15,22 @@ provider "aws" {
   secret_key = var.aws_secret_key
 }
 
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+
+  filter {
+    name   = "default-for-az"
+    values = ["true"]
+  }
+}
+
 module "demo_server" {
   source = "./modules/demo-server"
 
@@ -26,4 +42,14 @@ module "demo_server" {
   root_volume_size = var.root_volume_size
   sg_name          = var.sg_name
   tags             = var.tags
+}
+
+module "alb_web" {
+  source = "./modules/alb-web"
+
+  vpc_id          = data.aws_vpc.default.id
+  subnet_ids      = data.aws_subnets.default.ids
+  key_name        = var.aws_key_name
+  ssh_cidr_blocks = var.alb_ssh_cidr_blocks
+  tags            = var.tags
 }
