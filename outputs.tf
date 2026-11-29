@@ -28,12 +28,7 @@ output "alb_url" {
   value       = module.alb_web.alb_url
 }
 
-output "alb_instance_ids" {
-  description = "IDs of the two EC2 instances registered with the ALB"
-  value       = module.alb_web.instance_ids
-}
-
-output "alb_instance_private_ips" {
-  description = "Private IP addresses of the two ALB web instances"
-  value       = module.alb_web.instance_private_ips
+output "alb_asg_name" {
+  description = "Name of the auto scaling group serving the ALB"
+  value       = module.alb_web.asg_name
 }

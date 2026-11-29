@@ -52,3 +52,42 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "asg_min_size" {
+  description = "Minimum number of web instances kept running by the auto scaling group"
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.asg_min_size >= 0
+    error_message = "asg_min_size must be zero or greater."
+  }
+}
+
+variable "asg_max_size" {
+  description = "Maximum number of web instances the auto scaling group may grow to"
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.asg_max_size >= 1
+    error_message = "asg_max_size must be at least 1."
+  }
+}
+
+variable "asg_desired_capacity" {
+  description = "Number of web instances the auto scaling group starts with"
+  type        = number
+  default     = 2
+}
+
+variable "asg_cpu_target" {
+  description = "Target average CPU utilization in percent for the target tracking scaling policy"
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.asg_cpu_target > 0 && var.asg_cpu_target <= 100
+    error_message = "asg_cpu_target must be greater than 0 and at most 100."
+  }
+}

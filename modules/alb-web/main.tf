@@ -99,16 +99,13 @@ resource "aws_security_group_rule" "instance_egress" {
   security_group_id = aws_security_group.instance.id
 }
 
-resource "aws_instance" "web" {
-  count = 2
+resource "aws_launch_template" "web" {
+  name_prefix   = "${var.name_prefix}-web-"
+  image_id      = data.aws_ami.ubuntu.id
+  instance_type = var.instance_type
+  key_name      = var.key_name
 
-  ami                         = data.aws_ami.ubuntu.id
-  instance_type               = var.instance_type
-  subnet_id                   = var.subnet_ids[count.index % length(var.subnet_ids)]
-  associate_public_ip_address = true
-  key_name                    = var.key_name
-
-  user_data = <<-EOT
+  user_data = base64encode(<<-EOT
     #!/bin/bash
     set -e
     apt-get update -y
@@ -140,12 +137,17 @@ resource "aws_instance" "web" {
 
     systemctl enable --now nginx
   EOT
+  )
 
-  user_data_replace_on_change = true
+  update_default_version = true
 
-  root_block_device {
-    volume_size = var.root_volume_size
-    volume_type = "gp3"
+  block_device_mappings {
+    device_name = data.aws_ami.ubuntu.root_device_name
+
+    ebs {
+      volume_size = var.root_volume_size
+      volume_type = "gp3"
+    }
   }
 
   metadata_options {
@@ -153,12 +155,98 @@ resource "aws_instance" "web" {
     http_tokens   = "required"
   }
 
-  vpc_security_group_ids = [aws_security_group.instance.id]
+  network_interfaces {
+    device_index                = 0
+    associate_public_ip_address = true
+    security_groups             = [aws_security_group.instance.id]
+  }
+
+  tag_specifications {
+    resource_type = "instance"
+
+    tags = merge(
+      { Name = "${var.name_prefix}-web" },
+      var.tags,
+    )
+  }
+
+  tag_specifications {
+    resource_type = "volume"
+
+    tags = merge(
+      { Name = "${var.name_prefix}-web" },
+      var.tags,
+    )
+  }
 
   tags = merge(
-    { Name = "${var.name_prefix}-web-${count.index + 1}" },
+    { Name = "${var.name_prefix}-web" },
     var.tags,
   )
+}
+
+resource "aws_autoscaling_group" "web" {
+  name = "${var.name_prefix}-web-asg"
+
+  min_size                  = var.asg_min_size
+  max_size                  = var.asg_max_size
+  desired_capacity          = var.asg_desired_capacity
+  vpc_zone_identifier       = var.subnet_ids
+  target_group_arns         = [aws_lb_target_group.web.arn]
+  health_check_type         = "ELB"
+  health_check_grace_period = 300
+
+  launch_template {
+    id      = aws_launch_template.web.id
+    version = aws_launch_template.web.latest_version
+  }
+
+  instance_refresh {
+    strategy = "Rolling"
+
+    preferences {
+      min_healthy_percentage = 50
+      instance_warmup       = 300
+    }
+  }
+
+  dynamic "tag" {
+    for_each = merge({ Name = "${var.name_prefix}-web" }, var.tags)
+
+    content {
+      key                 = tag.key
+      value               = tag.value
+      propagate_at_launch = true
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition = (
+        var.asg_min_size <= var.asg_desired_capacity &&
+        var.asg_desired_capacity <= var.asg_max_size
+      )
+      error_message = "asg_desired_capacity must be between asg_min_size and asg_max_size."
+    }
+  }
+
+  depends_on = [aws_lb_listener.http]
+}
+
+resource "aws_autoscaling_policy" "cpu" {
+  name                   = "${var.name_prefix}-web-cpu"
+  autoscaling_group_name = aws_autoscaling_group.web.name
+  policy_type            = "TargetTrackingScaling"
+
+  target_tracking_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+
+    target_value = var.asg_cpu_target
+  }
+
+  estimated_instance_warmup = 300
 }
 
 resource "aws_lb" "this" {
@@ -208,16 +296,6 @@ resource "aws_lb_target_group" "web" {
     { Name = "${var.name_prefix}-web-tg" },
     var.tags,
   )
-}
-
-resource "aws_lb_target_group_attachment" "web" {
-  for_each = {
-    for index, instance in aws_instance.web : tostring(index) => instance.id
-  }
-
-  target_group_arn = aws_lb_target_group.web.arn
-  target_id        = each.value
-  port             = 80
 }
 
 resource "aws_lb_listener" "http" {

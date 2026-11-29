@@ -1,8 +1,8 @@
 # HMP621 — Terraform AWS Demo
 
 Terraform configuration for an Ubuntu EC2 demo server and a separate
-internet-facing Application Load Balancer (ALB) with two Ubuntu `t3.micro`
-web instances in `eu-north-1`.
+internet-facing Application Load Balancer (ALB) with an auto scaling group of
+Ubuntu web instances (min 2, max 4) in `eu-north-1`.
 
 ## Structure
 
@@ -15,7 +15,7 @@ web instances in `eu-north-1`.
 ├── secrets.auto.tfvars      # AWS credentials (gitignored; never commit)
 └── modules/
     ├── demo-server/         # Existing EC2 demo server
-    └── alb-web/             # ALB, listener, target group, two EC2 instances
+    └── alb-web/             # ALB, listener, target group, launch template, ASG
 ```
 
 ## ALB web module
@@ -24,8 +24,12 @@ The root configuration finds the default VPC and its default subnets, then
 passes them to `modules/alb-web`. The module creates:
 
 - An internet-facing ALB with an HTTP listener on port 80.
-- An HTTP target group with a `/` health check and both EC2 instances attached.
-- Two Ubuntu 26.04 `t3.micro` instances running Nginx.
+- An HTTP target group with a `/` health check; web instances are registered
+  automatically by the auto scaling group.
+- A launch template plus an auto scaling group (min 2 / max 4, desired 2)
+  running Ubuntu 26.04 web servers with Nginx. A target tracking policy keeps
+  average CPU at 10% (instance warmup 300s) and an instance refresh rolls out
+  launch template changes.
 - A page showing the responding instance's ID, hostname, private/public IPs,
   and Availability Zone. Instance metadata is queried using IMDSv2.
 - Separate security groups: public HTTP to the ALB; HTTP to instances only
@@ -79,8 +83,7 @@ After deployment, the root outputs include:
 
 - `alb_url` — open this URL to see which instance responded.
 - `alb_dns_name` — public DNS name of the ALB.
-- `alb_instance_ids` — IDs of both web instances.
-- `alb_instance_private_ips` — private IPs of both web instances.
+- `alb_asg_name` — name of the auto scaling group serving the ALB.
 
 For example:
 
@@ -92,7 +95,7 @@ Refreshing the page may show a different instance, depending on ALB routing.
 
 ## Costs and security
 
-- The ALB and two EC2 instances incur AWS charges while running.
+- The ALB and 2-4 EC2 instances incur AWS charges while running.
 - The ALB accepts HTTP from the internet; this example does not configure HTTPS
   or a TLS certificate.
 - SSH defaults to open internet access for compatibility with the existing
